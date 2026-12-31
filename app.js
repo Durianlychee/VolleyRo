@@ -291,15 +291,16 @@
   // the deciding set and a new match, where a coin toss decides.
   let setStartMode = null;
   const rallyHistory = [];
-  // Snapshots of the full match state taken before each logged rally, newest last.
+  // Snapshots of the full match state taken before each undoable change (a rally, a new
+  // set, a studied rotation used in the match), newest last.
   const undoStack = [];
   let lineup = [...defaultLineup];
   let bench = [...defaultBench];
   let currentMode = 'receive';
   let rotationIndex = 0;
   let selectedOnCourt = null;
-  // A preview of another rotation or phase, as { rotationIndex, mode }, or null. It only
-  // changes what the court draws: it is never saved and no match action reads it.
+  // A preview of another rotation or phase, as { rotationIndex, mode }, or null. Never
+  // saved, and only useStudy takes it into the match.
   let study = null;
   let logExpanded = true;
   // A lesson setting rather than match state: off for a first lesson on the bare 5-1,
@@ -501,30 +502,28 @@
     els.toggleMode.textContent = mode === 'serve' ? 'Switch to receive' : 'Switch to serve';
   }
 
-  // `announce` reports a libero change in the status line (a phase switch can bring the
-  // libero in or out); callers that set their own status leave it off.
-  function setMode(mode, announce = false) {
+  // A phase switch can bring the libero in or out. Returns that change in words;
+  // `report` also shows it in the status line, for callers that set no status of their own.
+  function setMode(mode, report = false) {
     const before = liberoCover();
     currentMode = mode;
     renderPhase();
     renderCourt();
     renderSelects();
     updateContext();
-    if (announce) {
-      const change = liberoChangeText(before, liberoCover());
-      if (change) setStatus(change, 'info');
-    }
+    const change = liberoChangeText(before, liberoCover());
+    if (report && change) showStatus(change, 'info');
+    return change;
   }
 
   function toggleMode() {
     if (study) {
       study.mode = study.mode === 'serve' ? 'receive' : 'serve';
       renderView();
-      announceView('Study.');
+      announceView('Study.', liberoNoteText());
       return;
     }
-    setMode(currentMode === 'serve' ? 'receive' : 'serve', true);
-    announceView();
+    announceView('', setMode(currentMode === 'serve' ? 'receive' : 'serve', true));
     saveState();
   }
 
@@ -542,22 +541,23 @@
     return setter === null ? base : `${base} · Setter in ${setter}`;
   }
 
-  // One sentence for screen readers, written into a polite live region.
-  function announce(text) {
-    els.announce.textContent = text;
+  // The app's one spoken summary: a polite live region. Each call replaces the text, so
+  // whatever one change has to say goes into a single call.
+  function announce(...parts) {
+    els.announce.textContent = parts.filter(Boolean).join(' ');
   }
 
-  function announceView(lead = '') {
+  function announceView(lead = '', extra = '') {
     const { players, index, mode } = view();
     const phase = mode === 'serve' ? 'Serving' : 'Receiving';
     const place = rotationLabel('Rotation', players, index).replace(' · ', ', ');
-    announce(`${lead ? `${lead} ` : ''}${place}. ${phase}.`);
+    announce(lead, `${place}. ${phase}.`, extra);
   }
 
-  function announceScore() {
+  function announceScore(lead = '', extra = '') {
     const winner = setWinner();
     const set = winner ? ` Set ${setNumber} won by ${winner === 'us' ? 'us' : 'the opponents'}.` : '';
-    announceView(`Us ${scores.us}, opponents ${scores.opp}.${set}`);
+    announceView(`${lead ? `${lead} ` : ''}Us ${scores.us}, opponents ${scores.opp}.${set}`, extra);
   }
 
   // The middle the libero stands in for, as { index, middle } (index into the lineup),
@@ -616,8 +616,7 @@
   function renderLiberoNote() {
     els.liberoToggle.checked = withLibero;
     const note = liberoNoteText();
-    // Rewriting the same words would make a screen reader repeat the live note.
-    if (els.liberoNote.textContent !== note) els.liberoNote.textContent = note;
+    els.liberoNote.textContent = note;
     els.liberoNote.classList.toggle('is-hidden', !withLibero);
   }
 
@@ -711,7 +710,7 @@
     if (!study) return;
     study.rotationIndex = (study.rotationIndex + steps + 6) % 6;
     renderView();
-    announceView('Study.');
+    announceView('Study.', liberoNoteText());
   }
 
   // Match actions call this so the court shows what they change.
@@ -723,7 +722,7 @@
 
   function exitStudy() {
     endStudy();
-    announceView('Back to the match.');
+    announceView('Back to the match.', liberoNoteText());
     els.studyStart.focus();
   }
 
@@ -746,8 +745,8 @@
     updateUndo();
     saveState();
     const phase = mode === 'serve' ? 'serving' : 'receiving';
-    setStatus(`Match set to ${rotationLabel('Rotation')}, ${phase}. Undo steps back.${change ? ` ${change}` : ''}`, 'info');
-    announceView('Match changed.');
+    showStatus(`Match set to ${rotationLabel('Rotation')}, ${phase}. Undo steps back.${change ? ` ${change}` : ''}`, 'info');
+    announceView('Match changed.', change);
     els.studyStart.focus();
   }
 
@@ -871,9 +870,16 @@
     els.contextLine.textContent = `${modeCopy} ${rotationLabel('Rotation')}.`;
   }
 
-  function setStatus(message, tone = 'muted') {
+  // The status line on screen. It is not a live region: use setStatus to have it spoken,
+  // or include the news in the announcement that follows.
+  function showStatus(message, tone = 'muted') {
     els.subStatus.textContent = message;
     els.subStatus.dataset.tone = tone;
+  }
+
+  function setStatus(message, tone = 'muted') {
+    showStatus(message, tone);
+    announce(message);
   }
 
   function updateUndo() {
@@ -887,10 +893,11 @@
     lineup = rotated(lineup, 1);
     rotationIndex = (rotationIndex + 1) % 6;
     const change = liberoChangeText(before, liberoCover(lineup, phaseAfter));
-    setStatus(`Rotation advanced clockwise after a side-out.${change ? ` ${change}` : ''}`, 'info');
+    showStatus(`Rotation advanced clockwise after a side-out.${change ? ` ${change}` : ''}`, 'info');
     renderCourt();
     renderSelects();
     updateContext();
+    return change;
   }
 
   function makeSubstitution() {
@@ -916,6 +923,7 @@
     renderCourt();
     updateContext();
     saveState();
+    announce(els.subStatus.textContent, liberoNoteText());
   }
 
   function snapshot() {
@@ -938,16 +946,17 @@
     undoStack.push(snapshot());
     const before = currentMode;
     if (scores.us + scores.opp === 0) setStartMode = before;
+    let libero = '';
     if (won) {
       scores.us += 1;
       if (before === 'receive') {
-        rotateLineup('serve');
+        libero = rotateLineup('serve');
         setMode('serve');
       }
     } else {
       scores.opp += 1;
       if (before === 'serve') {
-        setMode('receive', true);
+        libero = setMode('receive', true);
       }
     }
     renderScores();
@@ -970,7 +979,7 @@
     updateContext();
     updateUndo();
     saveState();
-    announceScore();
+    announceScore('', libero);
   }
 
   // Start the next set (or, after the fifth, a new match at set 1): the score and
@@ -1001,13 +1010,13 @@
     updateUndo();
     const phase = nextMode === 'serve' ? 'serving' : 'receiving';
     const toss = tossDecides ? ' A coin toss decides who serves first: use the switch button by the court to change it.' : '';
-    setStatus(`Set ${setNumber} started: 0-0, Rotation 1, ${phase} first.${toss}`, 'info');
+    showStatus(`Set ${setNumber} started: 0-0, Rotation 1, ${phase} first.${toss}`, 'info');
     saveState();
-    announceScore();
+    announceScore(`Set ${setNumber} started.`, `${toss} ${liberoNoteText()}`.trim());
   }
 
   // Restore the score, set, lineup, bench, rotation and serve/receive phase from
-  // just before the most recent logged rally (or the start of the current set).
+  // just before the most recent undoable change.
   function undoRally() {
     const prior = undoStack.pop();
     if (!prior) {
@@ -1038,13 +1047,13 @@
     updateUndo();
     const phase = prior.currentMode === 'serve' ? 'serving' : 'receiving';
     saveState();
-    announceScore();
+    announceScore('Undone.', liberoNoteText());
     if (undidSetStart) {
-      setStatus(`Back to the end of Set ${setNumber}: ${scores.us}-${scores.opp}.`, 'info');
+      showStatus(`Back to the end of Set ${setNumber}: ${scores.us}-${scores.opp}.`, 'info');
       return;
     }
     const what = undidRally ? 'Undid last rally' : 'Undid the study mode change';
-    setStatus(`${what}: ${scores.us}-${scores.opp}, ${rotationLabel('Rotation')}, ${phase}.`, 'info');
+    showStatus(`${what}: ${scores.us}-${scores.opp}, ${rotationLabel('Rotation')}, ${phase}.`, 'info');
   }
 
   function resetMatch() {
@@ -1073,8 +1082,8 @@
     updateUndo();
     showResumeBanner(false);
     saveState();
-    setStatus('Session reset. Set 1, back in receive to start.', 'info');
-    announceScore();
+    showStatus('Session reset. Set 1, back in receive to start.', 'info');
+    announceScore('Session reset.', liberoNoteText());
   }
 
   function toggleLibero() {
@@ -1087,6 +1096,7 @@
         : 'Libero off: the bare 5-1, with both middles playing every rotation.',
       'info'
     );
+    announce(els.subStatus.textContent, liberoNoteText());
     saveState();
   }
 
@@ -1126,7 +1136,7 @@
     renderLog();
     updateContext();
     updateUndo();
-    setStatus('Tap a player on court to choose them for a sub.', 'info');
+    showStatus('Tap a player on court to choose them for a sub.', 'info');
   }
 
   // Cache the app shell so it opens offline after the first visit.
@@ -1144,7 +1154,7 @@
   renderAll();
   if (saved && hasProgress(saved)) {
     showResumeBanner(true);
-    setStatus('Resumed where you left off. Tap a player on court to choose them for a sub.', 'info');
+    showStatus('Resumed where you left off. Tap a player on court to choose them for a sub.', 'info');
   }
   registerServiceWorker();
 })();

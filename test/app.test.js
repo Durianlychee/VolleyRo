@@ -325,7 +325,6 @@ test('BUG 2: substitution dropdown lists true positions after each rotation', ()
   }
 });
 
-// Task intent: no player is chosen until tapped, and the chosen player stays chosen.
 test('no player is chosen at the start, after a new set or after a reset, and Sub in then changes nothing', () => {
   const app = loadApp();
   const nobody = () => {
@@ -594,6 +593,7 @@ test('SET: the deciding set and a new match keep the phase, as a coin toss decid
   assert.equal(app.setLabel(), 'Set 5');
   assert.equal(app.mode(), 'Serve', 'served first in set 4, but the deciding set does not alternate');
   assert.match(app.status(), /coin toss/i);
+  assert.match(app.announced(), /^Set 5 started\. Us 0, opponents 0\..*coin toss/);
   app.click('log-loss'); // lose serve: now receiving
   points(app, 15, 0);
   assert.equal(app.mode(), 'Serve', 'won the fifth set while serving');
@@ -1066,7 +1066,21 @@ test('STUDY: a substitution made while previewing applies to the match lineup', 
 
 // --- Screen readers and focus ------------------------------------------------
 
-// Task intent: focus stays on the chosen player, which needs the button to survive the tap.
+// Screen readers get one polite summary per change, so it has to carry the rest of the news.
+test('the announcement carries the libero swap, a substitution and the status of a refused one', () => {
+  const app = liberoApp();
+  app.click('log-win');
+  app.click('log-loss');
+  app.click('log-win'); // Rot 3, serving: M2 reaches the front row
+  assert.equal(app.announced(), 'Us 2, opponents 1. Rotation 3, Setter in 5. Serving. M2 rotates to the front row (position 4): libero out, M2 back in.');
+  app.click('make-sub');
+  assert.equal(app.announced(), 'Choose a player on court and a bench player first.');
+  app.setLibero(false);
+  app.sub('Setter', 'Opposite 2');
+  assert.equal(app.announced(), 'Opposite 2 (OPP) in for Setter.');
+});
+
+// Focus stays on the chosen player only if its button survives the tap.
 test('choosing a player keeps the same six buttons and marks the chosen one as pressed', () => {
   const app = loadApp();
   const buttons = [...app.els.court.children];
@@ -1095,13 +1109,12 @@ test('score, rotation and serve or receive are announced after each change', () 
   app.click('log-loss');
   assert.equal(app.announced(), 'Us 1, opponents 1. Rotation 2, Setter in 6. Receiving.');
   app.click('undo-rally');
-  assert.equal(app.announced(), 'Us 1, opponents 0. Rotation 2, Setter in 6. Serving.');
+  assert.equal(app.announced(), 'Undone. Us 1, opponents 0. Rotation 2, Setter in 6. Serving.');
   app.click('study-start');
   app.click('rotate-lineup');
   assert.equal(app.announced(), 'Study. Rotation 3, Setter in 5. Serving.');
 });
 
-// Task intent: shorter match log lines.
 test('each kind of rally writes one short log line', () => {
   const app = loadApp();
   app.click('log-loss');

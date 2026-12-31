@@ -189,7 +189,7 @@ test('the saved record holds players by id plus a version', () => {
 });
 
 // Written by the released app (before study mode) after: won, won, lost, Opposite 2 in
-// for Setter, log hidden. Task intent: a saved match from the old version still resumes.
+// for Setter, log hidden. Players who update mid-match must not lose it.
 const RELEASED_SAVE = fs.readFileSync(path.join(__dirname, 'released-save.json'), 'utf8');
 
 test('a match saved by the previous release resumes with its score, lineup, log and undo', () => {
@@ -287,7 +287,7 @@ test('service worker removes only older volleyro caches on activate', async () =
   assert.equal(w.self.claimed, true);
 });
 
-// Task intent: CACHE_VERSION is bumped, so an installed copy drops the released files.
+// An installed copy must drop the released files.
 test('the new worker replaces the released cache', async () => {
   const w = loadWorker(['volleyro-v1']);
   await w.run('install');
@@ -296,7 +296,7 @@ test('the new worker replaces the released cache', async () => {
   assert.equal(w.store.size, 1);
 });
 
-// Task intent: the update reaches an installed copy whole, never a new page with an old script.
+// The update must reach an installed copy whole: a new page with an old script would break.
 test('the new worker fetches its files past the HTTP cache', async () => {
   const w = loadWorker([]);
   await w.run('install');
