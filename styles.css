@@ -1031,6 +1031,17 @@ button:disabled {
     font-size: 17px;
   }
 
+  .rally-buttons .next-set {
+    padding-inline: 4px;
+    font-size: 15px;
+  }
+
+  .set-end {
+    padding: 8px 6px;
+    justify-content: center;
+    text-align: center;
+  }
+
   .bar-score {
     display: block;
     text-align: center;
