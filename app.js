@@ -12,12 +12,16 @@
     { num: 6, code: 'MB' }
   ];
 
+  const POSITION_NAMES = ['right back', 'right front', 'middle front', 'left front', 'left back', 'middle back'];
+
   // Positions 2, 3 and 4 are the front row; 1, 5 and 6 the back row.
   const FRONT_ROW = new Set([2, 3, 4]);
 
   // Where each rotational position stands, per rotation, for serve and receive.
   // layouts[mode][rotationIndex][i] is the spot for position i + 1.
-  // Coordinates are percentages of the playing area: x left -> right, y net -> end line.
+  // Coordinates are percentages of the 9 x 9 m half court: x left -> right, y net -> end line,
+  // so the FIVB attack line is at y 33.3. The server's spot is stored inside the court and
+  // styles.css draws it behind the end line.
   // The comments name who stands there with the default 5-1 lineup.
   const layouts = {
     serve: [
@@ -27,8 +31,8 @@
         { x: 76, y: 24 }, // 2 RF: OH1
         { x: 50, y: 20 }, // 3 MF: M1
         { x: 22, y: 24 }, // 4 LF: OPP
-        { x: 26, y: 60 }, // 5 LB: OH2 (up to attack line)
-        { x: 52, y: 60 } // 6 MB: M2 (up to attack line)
+        { x: 26, y: 60 }, // 5 LB: OH2
+        { x: 52, y: 60 } // 6 MB: M2
       ],
       // Rotation 2: front OH2-OPP-M1, back M2-S1-OH1
       [
@@ -235,7 +239,7 @@
       currentMode: raw.currentMode,
       selectedOnCourt: players.lineup.some((p) => p.id === raw.selectedOnCourt)
         ? raw.selectedOnCourt
-        : players.lineup[0].id,
+        : null,
       setNumber: raw.setNumber,
       setStartMode: raw.setStartMode,
       rallyHistory: history
@@ -287,13 +291,17 @@
   // the deciding set and a new match, where a coin toss decides.
   let setStartMode = null;
   const rallyHistory = [];
-  // Snapshots of the full match state taken before each logged rally, newest last.
+  // Snapshots of the full match state taken before each undoable change (a rally, a new
+  // set, a studied rotation used in the match), newest last.
   const undoStack = [];
   let lineup = [...defaultLineup];
   let bench = [...defaultBench];
   let currentMode = 'receive';
   let rotationIndex = 0;
-  let selectedOnCourt = lineup[0].id;
+  let selectedOnCourt = null;
+  // A preview of another rotation or phase, as { rotationIndex, mode }, or null. Never
+  // saved, and only useStudy takes it into the match.
+  let study = null;
   let logExpanded = true;
   // A lesson setting rather than match state: off for a first lesson on the bare 5-1,
   // and kept through reset, new sets and undo.
@@ -306,8 +314,15 @@
     liberoNote: document.getElementById('libero-note'),
     modeLabel: document.getElementById('mode-label'),
     toggleMode: document.getElementById('toggle-mode'),
-    swapPhase: document.getElementById('swap-phase'),
     rotate: document.getElementById('rotate-lineup'),
+    studyStart: document.getElementById('study-start'),
+    studyBar: document.getElementById('study-bar'),
+    studyPrev: document.getElementById('study-prev'),
+    studyUse: document.getElementById('study-use'),
+    studyExit: document.getElementById('study-exit'),
+    selectionNote: document.getElementById('selection-note'),
+    announce: document.getElementById('announce'),
+    barScore: document.getElementById('bar-score'),
     scoreUs: document.getElementById('score-us'),
     scoreOpp: document.getElementById('score-opp'),
     logWin: document.getElementById('log-win'),
@@ -467,48 +482,82 @@
     }
   }
 
-  // `announce` reports a libero change in the status line (a phase switch can bring the
-  // libero in or out); callers that set their own status leave it off.
-  function setMode(mode, announce = false) {
-    const before = liberoCover();
-    currentMode = mode;
+  // What the court is showing: the match, or the study preview of it.
+  function view() {
+    if (!study) return { players: lineup, index: rotationIndex, mode: currentMode };
+    const steps = (study.rotationIndex - rotationIndex + 6) % 6;
+    return { players: rotated(lineup, steps), index: study.rotationIndex, mode: study.mode };
+  }
+
+  // The lineup after `steps` clockwise rotations.
+  function rotated(players, steps) {
+    return [...players.slice(steps), ...players.slice(0, steps)];
+  }
+
+  function renderPhase() {
+    const { mode } = view();
     els.modeLabel.textContent = mode === 'serve' ? 'Serve' : 'Receive';
     els.modeLabel.dataset.state = mode;
     els.court.dataset.phase = mode;
-    const nextToggle = mode === 'serve' ? 'Switch to receive' : 'Switch to serve';
-    els.toggleMode.textContent = nextToggle;
-    els.swapPhase.textContent = nextToggle;
+    els.toggleMode.textContent = mode === 'serve' ? 'Switch to receive' : 'Switch to serve';
+  }
+
+  // A phase switch can bring the libero in or out. Returns that change in words;
+  // `report` also shows it in the status line, for callers that set no status of their own.
+  function setMode(mode, report = false) {
+    const before = liberoCover();
+    currentMode = mode;
+    renderPhase();
     renderCourt();
     renderSelects();
     updateContext();
-    if (announce) {
-      const change = liberoChangeText(before, liberoCover());
-      if (change) setStatus(change, 'info');
-    }
+    const change = liberoChangeText(before, liberoCover());
+    if (report && change) showStatus(change, 'info');
+    return change;
   }
 
   function toggleMode() {
-    setMode(currentMode === 'serve' ? 'receive' : 'serve', true);
+    if (study) {
+      study.mode = study.mode === 'serve' ? 'receive' : 'serve';
+      renderView();
+      announceView('Study.', liberoNoteText());
+      return;
+    }
+    announceView('', setMode(currentMode === 'serve' ? 'receive' : 'serve', true));
     saveState();
-  }
-
-  // The player in position 1 serves (FIVB 12.2.2.2), whatever their role.
-  function getServerId() {
-    return currentMode === 'serve' ? lineup[0].id : null;
   }
 
   // Coaches name a 5-1 rotation by where the setter stands. Play order runs
   // Rot 1-6 while the setter moves 1, 6, 5, 4, 3, 2, so the label shows both,
   // read from the lineup itself. With no setter on court only the play order shows.
-  function setterPosition() {
-    const index = lineup.findIndex((player) => /^S\d*$/.test(player.role));
+  function setterPosition(players) {
+    const index = players.findIndex((player) => /^S\d*$/.test(player.role));
     return index < 0 ? null : POSITIONS[index].num;
   }
 
-  function rotationLabel(word = 'Rot') {
-    const setter = setterPosition();
-    const base = `${word} ${rotationIndex + 1}`;
+  function rotationLabel(word = 'Rot', players = lineup, index = rotationIndex) {
+    const setter = setterPosition(players);
+    const base = `${word} ${index + 1}`;
     return setter === null ? base : `${base} · Setter in ${setter}`;
+  }
+
+  // The app's one spoken summary: a polite live region. Each call replaces the text, so
+  // whatever one change has to say goes into a single call.
+  function announce(...parts) {
+    els.announce.textContent = parts.filter(Boolean).join(' ');
+  }
+
+  function announceView(lead = '', extra = '') {
+    const { players, index, mode } = view();
+    const phase = mode === 'serve' ? 'Serving' : 'Receiving';
+    const place = rotationLabel('Rotation', players, index).replace(' · ', ', ');
+    announce(lead, `${place}. ${phase}.`, extra);
+  }
+
+  function announceScore(lead = '', extra = '') {
+    const winner = setWinner();
+    const set = winner ? ` Set ${setNumber} won by ${winner === 'us' ? 'us' : 'the opponents'}.` : '';
+    announceView(`${lead ? `${lead} ` : ''}Us ${scores.us}, opponents ${scores.opp}.${set}`, extra);
   }
 
   // The middle the libero stands in for, as { index, middle } (index into the lineup),
@@ -526,8 +575,9 @@
   // What the libero is doing right now, in words, for the note under the court label.
   function liberoNoteText() {
     if (!withLibero) return '';
-    const cover = liberoCover();
-    const middles = lineup.map((player, index) => ({ player, index })).filter(({ player }) => isMiddle(player));
+    const { players, mode } = view();
+    const cover = liberoCover(players, mode);
+    const middles = players.map((player, index) => ({ player, index })).filter(({ player }) => isMiddle(player));
     const front = middles.filter(({ index }) => FRONT_ROW.has(POSITIONS[index].num));
     const frontNote = front.length ? ` ${front.map(({ player }) => player.role).join(' and ')} in the front row.` : '';
     if (cover) {
@@ -535,7 +585,7 @@
       return `Libero in for ${cover.middle.role} at position ${pos.num} (${pos.code}).${frontNote}`;
     }
     const server = middles.find(({ index }) => index === 0);
-    if (currentMode === 'serve' && server) {
+    if (mode === 'serve' && server) {
       return `${server.player.role} serves from position 1 and stays in: the libero never serves, so the libero is off until the serve is over.${frontNote}`;
     }
     return `No middle in the back row, so the libero is off.${frontNote}`;
@@ -565,49 +615,139 @@
 
   function renderLiberoNote() {
     els.liberoToggle.checked = withLibero;
-    els.liberoNote.textContent = liberoNoteText();
+    const note = liberoNoteText();
+    els.liberoNote.textContent = note;
     els.liberoNote.classList.toggle('is-hidden', !withLibero);
   }
 
+  // The six court buttons are made once and updated in place, so a focused button keeps
+  // focus when it is chosen. Button i always shows position i + 1.
+  function courtButtons() {
+    if (els.court.children.length === 0) {
+      POSITIONS.forEach((pos, index) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.addEventListener('click', () => selectPlayer(view().players[index].id));
+        els.court.appendChild(btn);
+      });
+    }
+    return els.court.children;
+  }
+
   function renderCourt() {
-    els.court.innerHTML = '';
-    const layout = layouts[currentMode][rotationIndex];
-    const serverId = getServerId();
-    const cover = liberoCover();
-    els.rotLabel.textContent = rotationLabel();
+    const buttons = courtButtons();
+    const { players, index: rotation, mode } = view();
+    const layout = layouts[mode][rotation];
+    // The player in position 1 serves (FIVB 12.2.2.2), whatever their role.
+    const serverId = mode === 'serve' ? players[0].id : null;
+    const cover = liberoCover(players, mode);
+    els.rotLabel.textContent = `${study ? 'Study: ' : ''}${rotationLabel('Rot', players, rotation)}`;
     renderLiberoNote();
-    lineup.forEach((slotPlayer, index) => {
+    let chosen = 'Tap a player to choose them.';
+    players.forEach((slotPlayer, index) => {
       const spot = layout[index];
       const pos = POSITIONS[index];
       const covered = cover !== null && cover.index === index;
       // The token shows whoever is on court; selection and serving follow the
       // lineup slot, so tapping the libero targets the middle they replaced.
       const player = covered ? LIBERO : slotPlayer;
-      const btn = document.createElement('button');
-      const rowClass = FRONT_ROW.has(pos.num) ? 'front-row' : 'back-row';
-      const classes = ['player', rowClass];
+      const btn = buttons[index];
+      const row = FRONT_ROW.has(pos.num) ? 'front' : 'back';
+      const classes = ['player', `${row}-row`];
       const selected = selectedOnCourt === slotPlayer.id;
+      const serving = serverId === slotPlayer.id;
       if (selected) classes.push('selected');
       if (covered) classes.push('libero');
-      if (serverId === slotPlayer.id) classes.push('serving');
+      if (serving) classes.push('serving');
       btn.className = classes.join(' ');
       btn.style.setProperty('--x', String(spot.x));
       btn.style.setProperty('--y', String(spot.y));
-      const serverBadge = serverId === slotPlayer.id ? '<span class="server-badge">Serving</span>' : '';
+      const who = covered ? `Libero, in for ${slotPlayer.role}` : `${player.label}, ${player.role}`;
+      const where = `position ${pos.num}, ${POSITION_NAMES[index]}, ${row} row`;
+      btn.setAttribute('aria-label', `${who}, ${where}${serving ? ', serving' : ''}`);
+      btn.setAttribute('aria-pressed', String(selected));
+      if (selected) chosen = `Chosen: ${who}, ${where}.`;
+      const serverBadge = serving ? '<span class="server-badge">Serving</span>' : '';
       const swapBadge = covered ? `<span class="swap-badge">for ${slotPlayer.role}</span>` : '';
       btn.innerHTML = `<span class="role">${player.role}</span>
         <span class="name">${player.label}</span>
         ${serverBadge}
         ${swapBadge}
-        <span class="pos-label">${pos.code}</span>`;
-      btn.addEventListener('click', () => {
-        selectedOnCourt = slotPlayer.id;
-        els.onCourtSelect.value = slotPlayer.id;
-        renderCourt();
-        saveState();
-      });
-      els.court.appendChild(btn);
+        <span class="where"><span class="pos-label">${pos.code}</span> <span class="row-label">${row}</span></span>`;
     });
+    els.selectionNote.textContent = chosen;
+  }
+
+  function selectPlayer(id) {
+    selectedOnCourt = id;
+    renderSelects();
+    renderCourt();
+    if (!study) saveState();
+  }
+
+  function renderStudy() {
+    const on = study !== null;
+    els.studyBar.classList.toggle('is-hidden', !on);
+    els.studyStart.classList.toggle('is-hidden', on);
+    els.court.dataset.study = String(on);
+  }
+
+  function renderView() {
+    renderStudy();
+    renderPhase();
+    renderCourt();
+  }
+
+  function startStudy() {
+    study = { rotationIndex, mode: currentMode };
+    renderView();
+    announceView('Study mode. The match is not changed.');
+    // The button just pressed is now hidden.
+    els.rotate.focus();
+  }
+
+  function stepStudy(steps) {
+    if (!study) return;
+    study.rotationIndex = (study.rotationIndex + steps + 6) % 6;
+    renderView();
+    announceView('Study.', liberoNoteText());
+  }
+
+  // Match actions call this so the court shows what they change.
+  function endStudy() {
+    if (!study) return;
+    study = null;
+    renderView();
+  }
+
+  function exitStudy() {
+    endStudy();
+    announceView('Back to the match.', liberoNoteText());
+    els.studyStart.focus();
+  }
+
+  // Take the previewed rotation and phase into the match, as one undoable step.
+  function useStudy() {
+    if (!study) return;
+    const { rotationIndex: target, mode } = study;
+    if (target === rotationIndex && mode === currentMode) {
+      exitStudy();
+      return;
+    }
+    study = null;
+    undoStack.push(snapshot());
+    const before = liberoCover();
+    lineup = rotated(lineup, (target - rotationIndex + 6) % 6);
+    rotationIndex = target;
+    const change = liberoChangeText(before, liberoCover(lineup, mode));
+    setMode(mode);
+    renderStudy();
+    updateUndo();
+    saveState();
+    const phase = mode === 'serve' ? 'serving' : 'receiving';
+    showStatus(`Match set to ${rotationLabel('Rotation')}, ${phase}. Undo steps back.${change ? ` ${change}` : ''}`, 'info');
+    announceView('Match changed.', change);
+    els.studyStart.focus();
   }
 
   function setTarget() {
@@ -625,6 +765,7 @@
     els.scoreUs.textContent = scores.us;
     els.scoreOpp.textContent = scores.opp;
     els.setLabel.textContent = `Set ${setNumber}`;
+    els.barScore.innerHTML = `<span>Set ${setNumber}</span> <span>Us ${scores.us} : ${scores.opp} Opp</span>`;
     renderSetEnd();
   }
 
@@ -643,8 +784,15 @@
   }
 
   function renderSelects() {
-    const previousChoice = selectedOnCourt;
+    const chosen = lineup.find((p) => p.id === selectedOnCourt);
+    selectedOnCourt = chosen ? chosen.id : null;
     els.onCourtSelect.innerHTML = '';
+    if (!chosen) {
+      const none = document.createElement('option');
+      none.value = '';
+      none.textContent = 'Choose a player';
+      els.onCourtSelect.appendChild(none);
+    }
     const cover = liberoCover();
     lineup.forEach((player, index) => {
       const option = document.createElement('option');
@@ -654,9 +802,7 @@
       option.textContent = `${pos.num} (${pos.code}) - ${player.role} ${player.label}${liberoIn}`;
       els.onCourtSelect.appendChild(option);
     });
-    const chosen = lineup.find((p) => p.id === previousChoice);
-    selectedOnCourt = chosen ? chosen.id : lineup[0].id;
-    els.onCourtSelect.value = selectedOnCourt;
+    els.onCourtSelect.value = selectedOnCourt || '';
 
     const priorBench = els.benchSelect.value;
     els.benchSelect.innerHTML = '';
@@ -699,8 +845,7 @@
       return;
     }
     const latest = rallyHistory[0];
-    const outcome = latest.won ? 'Won' : 'Lost';
-    els.logSummary.textContent = `Latest: ${outcome} (${latest.score}) - ${latest.copy}`;
+    els.logSummary.textContent = `Latest ${latest.score}: ${latest.copy}`;
   }
 
   function renderLog() {
@@ -725,9 +870,16 @@
     els.contextLine.textContent = `${modeCopy} ${rotationLabel('Rotation')}.`;
   }
 
-  function setStatus(message, tone = 'muted') {
+  // The status line on screen. It is not a live region: use setStatus to have it spoken,
+  // or include the news in the announcement that follows.
+  function showStatus(message, tone = 'muted') {
     els.subStatus.textContent = message;
     els.subStatus.dataset.tone = tone;
+  }
+
+  function setStatus(message, tone = 'muted') {
+    showStatus(message, tone);
+    announce(message);
   }
 
   function updateUndo() {
@@ -736,22 +888,21 @@
 
   // `phaseAfter` is the phase play continues in: a side-out win rotates while still in
   // receive but goes on to serve, and the libero change depends on which phase it is.
-  function rotateLineup(phaseAfter = currentMode) {
+  function rotateLineup(phaseAfter) {
     const before = liberoCover();
-    const moved = lineup.shift();
-    lineup.push(moved);
+    lineup = rotated(lineup, 1);
     rotationIndex = (rotationIndex + 1) % 6;
-    selectedOnCourt = lineup[0].id;
     const change = liberoChangeText(before, liberoCover(lineup, phaseAfter));
-    setStatus(`Rotation advanced clockwise after a side-out.${change ? ` ${change}` : ''}`, 'info');
+    showStatus(`Rotation advanced clockwise after a side-out.${change ? ` ${change}` : ''}`, 'info');
     renderCourt();
     renderSelects();
     updateContext();
+    return change;
   }
 
   function makeSubstitution() {
     if (!els.onCourtSelect.value || !els.benchSelect.value) {
-      setStatus('Pick both an on-court slot and a bench player.', 'alert');
+      setStatus('Choose a player on court and a bench player first.', 'alert');
       return;
     }
     const courtIndex = lineup.findIndex((p) => p.id === els.onCourtSelect.value);
@@ -760,6 +911,7 @@
       setStatus('Cannot find selection; refresh and try again.', 'alert');
       return;
     }
+    endStudy();
     const incoming = bench.splice(benchIndex, 1)[0];
     const outgoing = lineup[courtIndex];
     lineup[courtIndex] = incoming;
@@ -771,6 +923,7 @@
     renderCourt();
     updateContext();
     saveState();
+    announce(els.subStatus.textContent, liberoNoteText());
   }
 
   function snapshot() {
@@ -789,34 +942,31 @@
 
   function logRally(won) {
     if (setWinner()) return;
+    endStudy();
     undoStack.push(snapshot());
     const before = currentMode;
     if (scores.us + scores.opp === 0) setStartMode = before;
+    let libero = '';
     if (won) {
       scores.us += 1;
       if (before === 'receive') {
-        rotateLineup('serve');
+        libero = rotateLineup('serve');
         setMode('serve');
       }
     } else {
       scores.opp += 1;
       if (before === 'serve') {
-        setMode('receive', true);
+        libero = setMode('receive', true);
       }
     }
     renderScores();
 
-    const after = currentMode;
     const note = won
-      ? before === 'receive'
-        ? 'Side-out win -> rotated and serving.'
-        : 'Held serve.'
-      : before === 'serve'
-        ? 'Lost serve -> back to receive.'
-        : 'Stayed in receive.';
+      ? before === 'receive' ? 'Side-out, we serve.' : 'Held serve.'
+      : before === 'serve' ? 'Lost serve.' : 'Still receiving.';
     const winner = setWinner();
     const setNote = winner ? ` Set ${setNumber} won by ${winner === 'us' ? 'Us' : 'Opp'}.` : '';
-    const copy = `${note} ${rotationLabel()}, Mode: ${after}.${setNote}`;
+    const copy = `${note} ${rotationLabel()}.${setNote}`;
     rallyHistory.unshift({
       won,
       copy,
@@ -829,6 +979,7 @@
     updateContext();
     updateUndo();
     saveState();
+    announceScore('', libero);
   }
 
   // Start the next set (or, after the fifth, a new match at set 1): the score and
@@ -837,6 +988,7 @@
   // deciding set and a new match keep the phase, as a coin toss decides). Undo can step back.
   function startNextSet() {
     if (!setWinner()) return;
+    endStudy();
     undoStack.push(snapshot());
     setNumber = setNumber === DECIDING_SET ? 1 : setNumber + 1;
     const tossDecides = setNumber === 1 || setNumber === DECIDING_SET;
@@ -849,7 +1001,7 @@
     const back = (6 - rotationIndex) % 6;
     lineup = [...lineup.slice(back), ...lineup.slice(0, back)];
     rotationIndex = 0;
-    selectedOnCourt = lineup[0].id;
+    selectedOnCourt = null;
     setMode(nextMode);
     renderScores();
     renderSelects();
@@ -857,13 +1009,14 @@
     renderLog();
     updateUndo();
     const phase = nextMode === 'serve' ? 'serving' : 'receiving';
-    const toss = tossDecides ? ' A coin toss decides who serves first: use the serve/receive toggle to change it.' : '';
-    setStatus(`Set ${setNumber} started: 0-0, Rotation 1, ${phase} first.${toss}`, 'info');
+    const toss = tossDecides ? ' A coin toss decides who serves first: use the switch button by the court to change it.' : '';
+    showStatus(`Set ${setNumber} started: 0-0, Rotation 1, ${phase} first.${toss}`, 'info');
     saveState();
+    announceScore(`Set ${setNumber} started.`, `${toss} ${liberoNoteText()}`.trim());
   }
 
   // Restore the score, set, lineup, bench, rotation and serve/receive phase from
-  // just before the most recent logged rally (or the start of the current set).
+  // just before the most recent undoable change.
   function undoRally() {
     const prior = undoStack.pop();
     if (!prior) {
@@ -871,7 +1024,10 @@
       updateUndo();
       return;
     }
+    endStudy();
     const undidSetStart = prior.setNumber !== setNumber;
+    // Using a studied rotation is undoable too, and leaves the score as it was.
+    const undidRally = prior.scores.us !== scores.us || prior.scores.opp !== scores.opp;
     setNumber = prior.setNumber;
     setStartMode = prior.setStartMode;
     scores.us = prior.scores.us;
@@ -879,7 +1035,7 @@
     lineup = prior.lineup;
     bench = prior.bench;
     rotationIndex = prior.rotationIndex;
-    selectedOnCourt = prior.selectedOnCourt;
+    if (!prior.lineup.some((p) => p.id === selectedOnCourt)) selectedOnCourt = prior.selectedOnCourt;
     rallyHistory.length = 0;
     rallyHistory.push(...prior.rallyHistory);
     setMode(prior.currentMode);
@@ -891,11 +1047,13 @@
     updateUndo();
     const phase = prior.currentMode === 'serve' ? 'serving' : 'receiving';
     saveState();
+    announceScore('Undone.', liberoNoteText());
     if (undidSetStart) {
-      setStatus(`Back to the end of Set ${setNumber}: ${scores.us}-${scores.opp}.`, 'info');
+      showStatus(`Back to the end of Set ${setNumber}: ${scores.us}-${scores.opp}.`, 'info');
       return;
     }
-    setStatus(`Undid last rally: ${scores.us}-${scores.opp}, ${rotationLabel('Rotation')}, ${phase}.`, 'info');
+    const what = undidRally ? 'Undid last rally' : 'Undid the study mode change';
+    showStatus(`${what}: ${scores.us}-${scores.opp}, ${rotationLabel('Rotation')}, ${phase}.`, 'info');
   }
 
   function resetMatch() {
@@ -904,6 +1062,7 @@
       setStatus('Reset cancelled. Nothing was cleared.', 'muted');
       return;
     }
+    endStudy();
     scores.us = 0;
     scores.opp = 0;
     setNumber = 1;
@@ -913,7 +1072,7 @@
     lineup = [...defaultLineup];
     bench = [...defaultBench];
     rotationIndex = 0;
-    selectedOnCourt = lineup[0].id;
+    selectedOnCourt = null;
     setMode('receive');
     renderScores();
     renderSelects();
@@ -923,7 +1082,8 @@
     updateUndo();
     showResumeBanner(false);
     saveState();
-    setStatus('Session reset. Set 1, back in receive to start.', 'info');
+    showStatus('Session reset. Set 1, back in receive to start.', 'info');
+    announceScore('Session reset.', liberoNoteText());
   }
 
   function toggleLibero() {
@@ -936,6 +1096,7 @@
         : 'Libero off: the bare 5-1, with both middles playing every rotation.',
       'info'
     );
+    announce(els.subStatus.textContent, liberoNoteText());
     saveState();
   }
 
@@ -947,11 +1108,11 @@
 
   function initEvents() {
     els.toggleMode.addEventListener('click', toggleMode);
-    els.swapPhase.addEventListener('click', toggleMode);
-    els.rotate.addEventListener('click', () => {
-      rotateLineup();
-      saveState();
-    });
+    els.studyStart.addEventListener('click', startStudy);
+    els.studyPrev.addEventListener('click', () => stepStudy(-1));
+    els.rotate.addEventListener('click', () => stepStudy(1));
+    els.studyUse.addEventListener('click', useStudy);
+    els.studyExit.addEventListener('click', exitStudy);
     els.liberoToggle.addEventListener('change', toggleLibero);
     els.makeSub.addEventListener('click', makeSubstitution);
     els.logWin.addEventListener('click', () => logRally(true));
@@ -960,16 +1121,13 @@
     els.nextSet.addEventListener('click', startNextSet);
     els.reset.addEventListener('click', resetMatch);
     els.toggleLog.addEventListener('click', toggleLogList);
-    els.onCourtSelect.addEventListener('change', (evt) => {
-      selectedOnCourt = evt.target.value;
-      renderCourt();
-      saveState();
-    });
+    els.onCourtSelect.addEventListener('change', (evt) => selectPlayer(evt.target.value || null));
     els.startOver.addEventListener('click', resetMatch);
     els.keepGoing.addEventListener('click', () => showResumeBanner(false));
   }
 
   function renderAll() {
+    renderStudy();
     setMode(currentMode);
     renderScores();
     renderSelects();
@@ -978,7 +1136,7 @@
     renderLog();
     updateContext();
     updateUndo();
-    setStatus('Tap a player on court to target them for a sub.', 'info');
+    showStatus('Tap a player on court to choose them for a sub.', 'info');
   }
 
   // Cache the app shell so it opens offline after the first visit.
@@ -996,7 +1154,7 @@
   renderAll();
   if (saved && hasProgress(saved)) {
     showResumeBanner(true);
-    setStatus('Resumed where you left off. Tap a player on court to target them for a sub.', 'info');
+    showStatus('Resumed where you left off. Tap a player on court to choose them for a sub.', 'info');
   }
   registerServiceWorker();
 })();

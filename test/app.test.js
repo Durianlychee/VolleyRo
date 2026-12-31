@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadApp, fakeWakeLock, fakeSession } = require('./harness');
+const { loadApp, fakeStorage, fakeWakeLock, fakeSession } = require('./harness');
 
 const CODES = ['RB', 'RF', 'MF', 'LF', 'LB', 'MB'];
 const FRONT = new Set(['RF', 'MF', 'LF']);
@@ -56,12 +56,12 @@ function setMode(app, mode) {
   assert.equal(app.mode().toLowerCase(), mode);
 }
 
-// Visit all 6 rotations in one phase via the Rotate clockwise button.
+// Visit all 6 rotations in one phase by previewing and using the next one.
 function eachRotation(app, mode, fn, m = model()) {
   setMode(app, mode);
   for (let k = 0; k < 6; k += 1) {
     fn(k, m);
-    app.click('rotate-lineup');
+    app.rotateMatch();
     m.rotate();
   }
 }
@@ -124,7 +124,7 @@ test('every name shown in the UI is a role label, through rotations and subs', (
   for (const [outName, inName] of [['Setter', 'Opposite 2'], ['Middle 2', 'Middle 4'], ['Outside 2', 'Outside 4']]) {
     app.sub(outName, inName);
     check(`after ${inName} in for ${outName}`);
-    app.click('rotate-lineup');
+    app.rotateMatch();
     check(`rotated after ${inName}`);
   }
 });
@@ -325,18 +325,38 @@ test('BUG 2: substitution dropdown lists true positions after each rotation', ()
   }
 });
 
-test('BUG 2: highlighted card and Sub in target agree after each Rotate clockwise', () => {
+test('no player is chosen at the start, after a new set or after a reset, and Sub in then changes nothing', () => {
   const app = loadApp();
+  const nobody = () => {
+    assert.equal(app.court().filter((c) => c.selected || c.pressed === 'true').length, 0);
+    assert.equal(app.subTarget(), 'Choose a player');
+  };
+  nobody();
+  const names = app.court().map((c) => c.name);
+  app.click('make-sub');
+  assert.deepEqual(app.court().map((c) => c.name), names);
+  assert.match(app.status(), /Choose a player/);
+  app.tapPlayer('Setter');
+  winSet(app);
+  nobody();
+  app.tapPlayer('Setter');
+  app.click('reset-match');
+  nobody();
+});
+
+test('BUG 2: the chosen player stays highlighted and targeted as they rotate', () => {
+  const app = loadApp();
+  app.tapPlayer('Middle 1');
   for (let k = 0; k < 6; k += 1) {
-    app.click('rotate-lineup');
+    app.click('log-win');
+    app.click('log-loss');
     const highlighted = app.court().filter((c) => c.selected);
-    assert.equal(highlighted.length, 1, `rot ${k + 2}: one highlighted card`);
-    assert.ok(app.subTarget().endsWith(` - ${highlighted[0].role} ${highlighted[0].name}`), `rot ${k + 2}: court ${highlighted[0].name}, dropdown ${app.subTarget()}`);
+    assert.deepEqual(highlighted.map((c) => c.name), ['Middle 1'], `after side-out ${k + 1}`);
+    assert.ok(app.subTarget().endsWith(' - M1 Middle 1'), `after side-out ${k + 1}: ${app.subTarget()}`);
   }
   // And Sub in really replaces the highlighted player.
-  const target = app.court().find((c) => c.selected).name;
   app.click('make-sub');
-  assert.ok(!app.court().some((c) => c.name === target), `${target} should have left the court`);
+  assert.ok(!app.court().some((c) => c.name === 'Middle 1'));
 });
 
 test('after a substitution the incoming player is highlighted and targeted', () => {
@@ -433,24 +453,24 @@ test('rotation labels show play order and the setter position in every rotation'
 test('rally log and undo status name the rotation and setter position', () => {
   const app = loadApp();
   app.click('log-win'); // side-out: Rot 2, setter rotates from 1 to 6
-  assert.match(app.log()[0], /Rot 2 · Setter in 6, Mode: serve\./);
+  assert.match(app.log()[0], /^Won Side-out, we serve\. Rot 2 · Setter in 6\. 1-0$/);
   app.click('log-loss');
   app.click('log-win'); // Rot 3, setter in 5
-  assert.match(app.log()[0], /Rot 3 · Setter in 5, Mode: serve\./);
+  assert.match(app.log()[0], /Rot 3 · Setter in 5\./);
   app.click('undo-rally');
   assert.match(app.status(), /Rotation 2 · Setter in 6, receiving\./);
 });
 
 test('setter position is read from the lineup and drops out when no setter is on court', () => {
   const app = loadApp();
-  app.click('rotate-lineup');
-  app.click('rotate-lineup'); // Rot 3, Setter in 5
+  app.rotateMatch();
+  app.rotateMatch(); // Rot 3, Setter in 5
   assert.equal(app.contextLabel(), 'Rotation 3 · Setter in 5');
   app.sub('Setter', 'Opposite 2'); // OPP replaces the only setter
   assert.equal(app.contextLabel(), 'Rotation 3');
   assert.equal(app.courtLabel(), 'Rot 3');
   app.click('log-win');
-  assert.match(app.log()[0], /Rot 4, Mode: serve\./);
+  assert.match(app.log()[0], /Side-out, we serve\. Rot 4\./);
 });
 
 // --- Set end (FIVB 6.2: 25 with a two-point lead, 15 in the fifth set) ------
@@ -573,6 +593,7 @@ test('SET: the deciding set and a new match keep the phase, as a coin toss decid
   assert.equal(app.setLabel(), 'Set 5');
   assert.equal(app.mode(), 'Serve', 'served first in set 4, but the deciding set does not alternate');
   assert.match(app.status(), /coin toss/i);
+  assert.match(app.announced(), /^Set 5 started\. Us 0, opponents 0\..*coin toss/);
   app.click('log-loss'); // lose serve: now receiving
   points(app, 15, 0);
   assert.equal(app.mode(), 'Serve', 'won the fifth set while serving');
@@ -649,7 +670,7 @@ test('court and phase pill carry the current phase so CSS can colour it', () => 
   app.click('toggle-mode');
   assert.equal(app.els.court.dataset.phase, 'serve');
   assert.equal(app.el('mode-label').dataset.state, 'serve');
-  app.click('swap-phase');
+  app.click('toggle-mode');
   assert.equal(app.els.court.dataset.phase, 'receive');
 });
 
@@ -786,8 +807,8 @@ test('LIBERO: rotation, rotation labels and the setter are the same with the swi
       assert.equal(on.contextLabel(), off.contextLabel(), `${mode} rot ${k + 1}`);
       const swap = (cards) => cards.map((c) => (c.libero ? { ...c, role: BACK_ROW_MIDDLE[k][0] } : c).role);
       assert.deepEqual(swap(on.court()), off.court().map((c) => c.role), `${mode} rot ${k + 1}: same six roles bar the libero swap`);
-      on.click('rotate-lineup');
-      off.click('rotate-lineup');
+      on.rotateMatch();
+      off.rotateMatch();
     }
   }
 });
@@ -804,8 +825,8 @@ test('LIBERO: the swap is called out in each rotation (middle out going to the f
     '' // Rot 6 -> 1
   ];
   for (let k = 0; k < 6; k += 1) {
-    app.click('rotate-lineup');
-    const base = 'Rotation advanced clockwise after a side-out.';
+    app.rotateMatch();
+    const base = `Match set to Rotation ${(k + 1) % 6 + 1} · Setter in ${SETTER_BY_ROT[(k + 1) % 6]}, receiving. Undo steps back.`;
     assert.equal(app.status(), receiveChanges[k] ? `${base} ${receiveChanges[k]}` : base, `receive Rot ${k + 1} -> ${(k + 1) % 6 + 1}`);
   }
   // Serve phase: the middle at position 1 serves, so the libero comes out for it and goes back in a rotation later.
@@ -819,8 +840,8 @@ test('LIBERO: the swap is called out in each rotation (middle out going to the f
     'Libero in for M2 at position 6.'
   ];
   for (let k = 0; k < 6; k += 1) {
-    app.click('rotate-lineup');
-    const base = 'Rotation advanced clockwise after a side-out.';
+    app.rotateMatch();
+    const base = `Match set to Rotation ${(k + 1) % 6 + 1} · Setter in ${SETTER_BY_ROT[(k + 1) % 6]}, serving. Undo steps back.`;
     assert.equal(app.status(), serveChanges[k] ? `${base} ${serveChanges[k]}` : base, `serve Rot ${k + 1} -> ${(k + 1) % 6 + 1}`);
   }
 });
@@ -864,7 +885,7 @@ test('LIBERO: the sub dropdown flags the slot the libero covers', () => {
   assert.ok(!app.options().some((o) => o.includes('libero')));
   setMode(app, 'serve');
   app.setLibero(true);
-  for (let k = 0; k < 2; k += 1) app.click('rotate-lineup'); // Rot 3, serve: M1 serves in position 1
+  for (let k = 0; k < 2; k += 1) app.rotateMatch(); // Rot 3, serve: M1 serves in position 1
   assert.ok(!app.options().some((o) => o.includes('libero')), 'no libero while a middle serves');
 });
 
@@ -888,7 +909,7 @@ test('LIBERO: with no middle in the back row the libero is off', () => {
   assert.equal(app.court()[5].role, 'OPP');
   assert.equal(app.liberoNote(), 'No middle in the back row, so the libero is off. M1 in the front row.');
   // Rot 2: the remaining middle is at the net in position 2, and the libero still does not replace a front-row player.
-  app.click('rotate-lineup');
+  app.rotateMatch();
   assert.equal(app.court()[1].role, 'M1');
   assert.equal(app.court().some((c) => c.libero), false);
 });
@@ -942,8 +963,8 @@ test('LIBERO: the switch survives reset and a new set, which restart from Rotati
 
 test('LIBERO: switching phase or losing serve says when the libero comes in or out', () => {
   const app = liberoApp();
-  app.click('rotate-lineup');
-  app.click('rotate-lineup'); // Rot 3 receive: libero in for M1 at position 1
+  app.rotateMatch();
+  app.rotateMatch(); // Rot 3 receive: libero in for M1 at position 1
   setMode(app, 'serve');
   assert.equal(app.status(), 'M1 is in position 1 to serve: libero out, M1 stays in.');
   app.click('log-loss'); // lose serve: back to receive, libero covers M1 again
@@ -951,10 +972,161 @@ test('LIBERO: switching phase or losing serve says when the libero comes in or o
   assert.equal(app.status(), 'Libero in for M1 at position 1.');
   setMode(app, 'serve');
   assert.equal(app.status(), 'M1 is in position 1 to serve: libero out, M1 stays in.');
-  app.click('rotate-lineup'); // Rot 4: M1 has served and moved to 6
-  assert.equal(app.status(), 'Rotation advanced clockwise after a side-out. Libero in for M1 at position 6.');
+  app.rotateMatch(); // Rot 4: M1 has served and moved to 6
+  const set = 'Match set to Rotation 4 · Setter in 4, serving. Undo steps back. Libero in for M1 at position 6.';
+  assert.equal(app.status(), set);
   setMode(app, 'receive'); // same middle covered in both phases: nothing to announce
-  assert.equal(app.status(), 'Rotation advanced clockwise after a side-out. Libero in for M1 at position 6.');
+  assert.equal(app.status(), set);
+});
+
+// --- Study mode: preview rotations without touching the match ----------------
+
+const SAVE_KEY = 'volleyro:state';
+
+// A match with a score, a rotation behind it, a log and a chosen player.
+function midMatch() {
+  const storage = fakeStorage();
+  const app = loadApp({ storage });
+  app.click('log-win');
+  app.click('log-loss');
+  app.tapPlayer('Setter');
+  return { app, storage };
+}
+
+test('STUDY: previewing all 12 formations changes nothing in the match or its saved copy', () => {
+  const { app, storage } = midMatch();
+  const saved = storage.getItem(SAVE_KEY);
+  const before = state(app);
+  app.click('study-start');
+  assert.equal(app.studying(), true);
+  // The match is in Rot 2, receiving; step forward through every rotation in both phases.
+  for (const mode of ['receive', 'serve']) {
+    setMode(app, mode);
+    for (let i = 0; i < 6; i += 1) {
+      const k = (1 + i) % 6;
+      assert.equal(app.courtLabel(), `Study: Rot ${k + 1} · Setter in ${SETTER_BY_ROT[k]}`, `${mode} rot ${k + 1}`);
+      assert.deepEqual(app.court().map((c) => [c.x, c.y]), FORMATIONS[mode][k], `${mode} rot ${k + 1}`);
+      assert.equal(app.court()[0].serving, mode === 'serve');
+      app.click('rotate-lineup');
+    }
+  }
+  assert.equal(storage.getItem(SAVE_KEY), saved);
+  app.click('study-exit');
+  assert.equal(app.studying(), false);
+  assert.deepEqual(state(app), before);
+});
+
+test('STUDY: Previous steps back one rotation', () => {
+  const app = loadApp();
+  app.click('study-start');
+  app.click('study-prev');
+  assert.equal(app.courtLabel(), 'Study: Rot 6 · Setter in 2');
+  assert.equal(app.court()[1].name, 'Setter');
+});
+
+test('STUDY: "Use in match" takes the previewed rotation and phase, and Undo takes them back', () => {
+  const { app, storage } = midMatch();
+  const before = state(app);
+  app.click('study-start');
+  app.click('rotate-lineup');
+  app.click('rotate-lineup');
+  setMode(app, 'serve');
+  app.click('study-use');
+  assert.equal(app.studying(), false);
+  assert.equal(app.courtLabel(), 'Rot 4 · Setter in 4');
+  assert.equal(app.mode(), 'Serve');
+  assert.equal(app.score(), '1-1');
+  assert.equal(loadApp({ storage }).courtLabel(), 'Rot 4 · Setter in 4');
+  app.click('undo-rally');
+  assert.deepEqual(state(app), before);
+  assert.match(app.status(), /^Undid the study mode change: 1-1/);
+});
+
+test('STUDY: a rally logged while previewing counts for the match, not the preview', () => {
+  const { app } = midMatch(); // Rot 2 receiving
+  app.click('study-start');
+  app.click('rotate-lineup');
+  app.click('rotate-lineup'); // previewing Rot 4
+  app.click('log-loss');
+  assert.equal(app.studying(), false);
+  assert.equal(app.score(), '1-2');
+  assert.equal(app.courtLabel(), 'Rot 2 · Setter in 6', 'staying in receive redraws the match rotation');
+});
+
+test('STUDY: a substitution made while previewing applies to the match lineup', () => {
+  const { app } = midMatch();
+  app.click('study-start');
+  app.click('rotate-lineup');
+  app.chooseBench('Opposite 2');
+  app.click('make-sub');
+  assert.equal(app.studying(), false);
+  assert.equal(app.courtLabel(), 'Rot 2');
+  assert.equal(app.court()[5].name, 'Opposite 2', 'the setter was in position 6');
+});
+
+// --- Screen readers and focus ------------------------------------------------
+
+// Screen readers get one polite summary per change, so it has to carry the rest of the news.
+test('the announcement carries the libero swap, a substitution and the status of a refused one', () => {
+  const app = liberoApp();
+  app.click('log-win');
+  app.click('log-loss');
+  app.click('log-win'); // Rot 3, serving: M2 reaches the front row
+  assert.equal(app.announced(), 'Us 2, opponents 1. Rotation 3, Setter in 5. Serving. M2 rotates to the front row (position 4): libero out, M2 back in.');
+  app.click('make-sub');
+  assert.equal(app.announced(), 'Choose a player on court and a bench player first.');
+  app.setLibero(false);
+  app.sub('Setter', 'Opposite 2');
+  assert.equal(app.announced(), 'Opposite 2 (OPP) in for Setter.');
+});
+
+// Focus stays on the chosen player only if its button survives the tap.
+test('choosing a player keeps the same six buttons and marks the chosen one as pressed', () => {
+  const app = loadApp();
+  const buttons = [...app.els.court.children];
+  app.tapPlayer('Middle 1');
+  app.click('log-win');
+  app.click('study-start');
+  assert.ok(app.els.court.children.length === 6 && buttons.every((b, i) => app.els.court.children[i] === b));
+  app.click('study-exit');
+  assert.deepEqual(app.court().filter((c) => c.pressed === 'true').map((c) => c.name), ['Middle 1']);
+});
+
+test('each card names its player, position, row and serving state in words', () => {
+  const app = loadApp();
+  app.click('toggle-mode');
+  assert.equal(app.court()[0].label, 'Setter, S1, position 1, right back, back row, serving');
+  assert.equal(app.court()[1].label, 'Outside 1, OH1, position 2, right front, front row');
+});
+
+test('score, rotation and serve or receive are announced after each change', () => {
+  const app = loadApp();
+  assert.equal(app.announced(), '', 'nothing to announce on opening');
+  app.click('log-win');
+  assert.equal(app.announced(), 'Us 1, opponents 0. Rotation 2, Setter in 6. Serving.');
+  // The rally bar carries its own copy of the score.
+  assert.equal(app.el('bar-score').innerHTML.replace(/<[^>]*>/g, ''), 'Set 1 Us 1 : 0 Opp');
+  app.click('log-loss');
+  assert.equal(app.announced(), 'Us 1, opponents 1. Rotation 2, Setter in 6. Receiving.');
+  app.click('undo-rally');
+  assert.equal(app.announced(), 'Undone. Us 1, opponents 0. Rotation 2, Setter in 6. Serving.');
+  app.click('study-start');
+  app.click('rotate-lineup');
+  assert.equal(app.announced(), 'Study. Rotation 3, Setter in 5. Serving.');
+});
+
+test('each kind of rally writes one short log line', () => {
+  const app = loadApp();
+  app.click('log-loss');
+  app.click('log-win');
+  app.click('log-win');
+  app.click('log-loss');
+  assert.deepEqual(app.log(), [
+    'Lost Lost serve. Rot 2 · Setter in 6. 2-2',
+    'Won Held serve. Rot 2 · Setter in 6. 2-1',
+    'Won Side-out, we serve. Rot 2 · Setter in 6. 1-1',
+    'Lost Still receiving. Rot 1 · Setter in 1. 0-1'
+  ]);
 });
 
 // Keep-screen-awake switch (Screen Wake Lock API).

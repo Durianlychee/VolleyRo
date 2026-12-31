@@ -169,7 +169,7 @@ test('storage that throws never breaks the app', () => {
   const storage = { getItem: boom, setItem: boom, removeItem: boom };
   const app = loadApp({ storage });
   app.click('log-win');
-  app.click('rotate-lineup');
+  app.rotateMatch();
   assert.equal(app.score(), '1-0');
 });
 
@@ -186,6 +186,27 @@ test('the saved record holds players by id plus a version', () => {
   assert.equal(typeof saved.version, 'number');
   assert.deepEqual(saved.state.lineup, ['p4', 'p3', 'p2', 'p5', 'p6', 'p1']);
   assert.equal(saved.undoStack.length, 1);
+});
+
+// Written by the released app (before study mode) after: won, won, lost, Opposite 2 in
+// for Setter, log hidden. Players who update mid-match must not lose it.
+const RELEASED_SAVE = fs.readFileSync(path.join(__dirname, 'released-save.json'), 'utf8');
+
+test('a match saved by the previous release resumes with its score, lineup, log and undo', () => {
+  const app = loadApp({ storage: fakeStorage({ [KEY]: RELEASED_SAVE }) });
+  assert.equal(app.score(), '2-1');
+  assert.equal(app.mode(), 'Receive');
+  assert.equal(app.courtLabel(), 'Rot 2');
+  assert.deepEqual(app.court().map((c) => c.name), ['Outside 1', 'Middle 1', 'Opposite', 'Outside 2', 'Middle 2', 'Opposite 2']);
+  assert.equal(app.court().find((c) => c.selected).name, 'Opposite 2');
+  assert.equal(app.log()[0], 'Lost Lost serve -> back to receive. Rot 2 · Setter in 6, Mode: receive. 2-1');
+  assert.equal(app.el('toggle-log').textContent, 'Show log');
+  app.click('undo-rally');
+  assert.equal(app.score(), '2-0');
+  app.click('undo-rally');
+  app.click('undo-rally');
+  assert.equal(app.score(), '0-0');
+  assert.equal(app.court()[0].name, 'Setter');
 });
 
 // --- offline shell -------------------------------------------------------
@@ -220,23 +241,27 @@ test('the app registers the service worker with a subpath-safe URL and scope aft
 function loadWorker(cacheNames) {
   const listeners = {};
   const store = new Map(cacheNames.map((n) => [n, new Map()]));
+  const installed = [];
+  class Request {
+    constructor(url, { cache = 'default' } = {}) { this.url = url; this.cache = cache; }
+  }
   const caches = {
     keys: async () => [...store.keys()],
     delete: async (n) => store.delete(n),
     open: async (n) => {
       if (!store.has(n)) store.set(n, new Map());
       const c = store.get(n);
-      return { addAll: async (urls) => urls.forEach((u) => c.set(u, true)), match: async (r) => c.get(typeof r === 'string' ? r : r.url), put: async () => {} };
+      return { addAll: async (requests) => requests.forEach((r) => { installed.push(r); c.set(r.url, true); }), match: async (r) => c.get(typeof r === 'string' ? r : r.url), put: async () => {} };
     }
   };
   const self = { addEventListener: (t, fn) => { listeners[t] = fn; }, skipWaiting: async () => {}, clients: { claim: async () => { self.claimed = true; } }, location: { origin: 'http://x' } };
-  vm.runInNewContext(read('sw.js'), { self, caches, URL, fetch: async () => { throw new Error('offline'); }, Response: { error: () => 'error' } });
+  vm.runInNewContext(read('sw.js'), { self, caches, URL, Request, fetch: async () => { throw new Error('offline'); }, Response: { error: () => 'error' } });
   const run = async (type) => {
     let p;
     listeners[type]({ waitUntil: (x) => { p = x; } });
     await p;
   };
-  return { store, run, self };
+  return { store, run, self, installed };
 }
 
 test('service worker caches the whole shell on install, and every shell file exists', async () => {
@@ -260,4 +285,21 @@ test('service worker removes only older volleyro caches on activate', async () =
   await w.run('activate');
   assert.deepEqual([...w.store.keys()].sort(), [current, 'other-app'].sort());
   assert.equal(w.self.claimed, true);
+});
+
+// An installed copy must drop the released files.
+test('the new worker replaces the released cache', async () => {
+  const w = loadWorker(['volleyro-v1']);
+  await w.run('install');
+  await w.run('activate');
+  assert.equal(w.store.has('volleyro-v1'), false);
+  assert.equal(w.store.size, 1);
+});
+
+// The update must reach an installed copy whole: a new page with an old script would break.
+test('the new worker fetches its files past the HTTP cache', async () => {
+  const w = loadWorker([]);
+  await w.run('install');
+  assert.ok(w.installed.length > 0);
+  assert.deepEqual(w.installed.filter((r) => r.cache !== 'reload').map((r) => r.url), []);
 });

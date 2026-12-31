@@ -23,12 +23,9 @@
     <header class="hero">
       <div class="brand">
         <div class="brand-mark">VolleyRo</div>
-        <p class="muted">Solo rotation + rally tracking for quick decisions.</p>
+        <p class="muted tagline">Solo rotation + rally tracking for quick decisions.</p>
       </div>
-      <div class="mode-panel">
-        <p class="muted tiny">Current phase</p>
-        <div class="mode-pill" id="mode-label">Receive</div>
-        <button class="ghost" id="toggle-mode">Switch to serve</button>
+      <div class="header-tools">
         <label class="awake" id="awake-wrap" hidden>
           <input type="checkbox" role="switch" id="keep-awake">
           <span class="awake-track" aria-hidden="true"></span>
@@ -53,14 +50,24 @@
 
     <main class="grid">
       <section class="card court-card">
-        <div class="card-header">
+        <div class="card-header court-header">
           <div>
             <h2>Court map</h2>
-            <p class="muted">Positions update with rotations and substitutions.</p>
+            <p class="muted court-help">Positions update with rotations and substitutions.</p>
           </div>
           <div class="btn-row">
+            <span class="mode-pill" id="mode-label">Receive</span>
+            <button id="toggle-mode" class="ghost">Switch to serve</button>
+            <button id="study-start" class="ghost">Study rotations</button>
+          </div>
+        </div>
+        <div class="study-bar is-hidden" id="study-bar" role="group" aria-label="Study mode">
+          <p><strong>Study mode.</strong> The match is not changed.</p>
+          <div class="btn-row">
+            <button id="study-prev" class="ghost">Previous</button>
             <button id="rotate-lineup" class="ghost">Rotate clockwise</button>
-            <button id="swap-phase" class="ghost">Toggle serve/receive</button>
+            <button id="study-use" class="ghost">Use in match</button>
+            <button id="study-exit">Back to match</button>
           </div>
         </div>
         <div class="court-meta">
@@ -71,8 +78,9 @@
             <span class="switch-text">With libero</span>
           </label>
         </div>
-        <p class="libero-note is-hidden" id="libero-note" aria-live="polite"></p>
-        <div class="court" id="court"></div>
+        <p class="libero-note is-hidden" id="libero-note"></p>
+        <div class="court" id="court" role="group" aria-label="Half court: net at the top, attack line 3 metres from the net, end line at the bottom"></div>
+        <p class="selection-note muted" id="selection-note">Tap a player to choose them.</p>
       </section>
 
       <section class="stack">
@@ -85,13 +93,14 @@
             <div class="badge">Points</div>
           </div>
           <div class="rally-buttons" id="rally-buttons">
+            <p class="bar-score" id="bar-score"><span>Set 1</span> <span>Us 0 : 0 Opp</span></p>
             <div class="set-end is-hidden" id="set-end">
               <p class="set-end-text" id="set-end-text"></p>
               <button class="next-set" id="next-set">Start next set</button>
             </div>
             <button class="win" id="log-win"><span class="label-long">We won the rally</span><span class="label-short">+1 Us</span></button>
             <button class="loss" id="log-loss"><span class="label-long">They won the rally</span><span class="label-short">+1 Opp</span></button>
-            <button class="ghost undo" id="undo-rally" disabled><span class="label-long">Undo last rally</span><span class="label-short">Undo</span></button>
+            <button class="ghost undo" id="undo-rally" disabled>Undo</button>
           </div>
           <div class="log-toggle">
             <p class="muted" id="context-line">Starting in receive. Win a rally to rotate and gain serve.</p>
@@ -113,7 +122,7 @@
           </div>
           <div class="sub-controls">
             <label class="field">
-              <span>On-court slot</span>
+              <span>On court</span>
               <select id="on-court-select"></select>
             </label>
             <label class="field">
@@ -128,6 +137,7 @@
       </section>
     </main>
   </div>
+  <p class="visually-hidden" id="announce" role="status"></p>
   <script src="app.js"></script>
 </body>
 </html>

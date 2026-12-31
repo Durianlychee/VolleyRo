@@ -80,10 +80,9 @@ p {
   font-size: 12px;
 }
 
-.mode-panel {
+.header-tools {
   display: grid;
   gap: 6px;
-  align-items: center;
   justify-items: start;
 }
 
@@ -148,14 +147,13 @@ p {
 }
 
 .mode-pill {
+  display: inline-flex;
+  align-items: center;
   padding: 8px 14px;
   border-radius: 10px;
   border: 1px solid var(--border);
   font-weight: 700;
   letter-spacing: 0.02em;
-}
-
-.mode-pill {
   background: var(--receive-ink);
   border-color: var(--receive-ink);
   color: #ffffff;
@@ -210,6 +208,13 @@ p {
   white-space: nowrap;
 }
 
+/* Phase and its button stay on one line beside the heading where there is room. */
+@media (min-width: 961px) {
+  .court-header > .btn-row {
+    flex-shrink: 0;
+  }
+}
+
 .grid {
   display: grid;
   grid-template-columns: 1.5fr 1fr;
@@ -240,25 +245,32 @@ p {
 }
 
 /*
- * The court box is the playing area (x/y percentages from app.js) plus a
- * service-zone strip below it, so the server's card is never cut off.
- * --play is the playing area's height as a fraction of the court width,
- * --strip the extra height below it. Player cards are 15% of the court width
- * by 15% of the playing-area height; every pair of spots in the 12 layouts is
+ * The court box is the 9 x 9 m half court (x/y percentages from app.js, net at the
+ * top) plus a service-zone strip behind the end line; --strip is its height as a
+ * fraction of the court width. Player cards are 15% of the court width square and
+ * never under 44px, so they stay tappable; every pair of spots in the 12 layouts is
  * at least 16% apart on one axis, so cards cannot overlap.
  */
 .court {
-  --play: 0.78;
-  --strip: 0.1;
-  --play-frac: calc(var(--play) / (var(--play) + var(--strip)));
+  --strip: 0.22;
+  --end: calc(100% / (1 + var(--strip)));
+  --attack: calc(100% / (1 + var(--strip)) / 3);
+  --court-line: #46515f;
   position: relative;
   container-type: inline-size;
-  aspect-ratio: 1 / calc(var(--play) + var(--strip));
-  background: linear-gradient(180deg, var(--court-a) 0%, var(--court-a) calc(50% * var(--play-frac)), var(--court-b) calc(50% * var(--play-frac)), var(--court-b) 100%);
-  border-radius: 20px;
+  width: 100%;
+  max-width: 560px;
+  margin-inline: auto;
+  aspect-ratio: 1 / calc(1 + var(--strip));
+  background: linear-gradient(180deg,
+    var(--court-a) calc(var(--attack) - 2px),
+    var(--court-line) calc(var(--attack) - 2px) calc(var(--attack) + 1px),
+    var(--court-b) calc(var(--attack) + 1px) calc(var(--end) - 3px),
+    var(--court-line) calc(var(--end) - 3px) var(--end),
+    var(--back-surface) var(--end));
   border: 2px solid var(--phase-ink);
+  border-radius: 6px;
   overflow: hidden;
-  box-shadow: inset 0 0 0 1px rgba(24, 32, 43, 0.06);
 }
 
 .court[data-phase="serve"] {
@@ -271,51 +283,50 @@ p {
   --phase-tint: var(--receive-tint);
 }
 
+/* A dashed frame marks a study preview, so it is not mistaken for the match. */
+.court[data-study="true"] {
+  border-style: dashed;
+  border-width: 3px;
+}
+
+/* The net: a mesh band with a tape along the top, on the court's centre line. */
 .court::before {
   content: "";
   position: absolute;
-  top: calc(50% * var(--play-frac));
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: repeating-linear-gradient(90deg, var(--line) 0, var(--line) 12px, transparent 12px, transparent 18px);
-  opacity: 0.7;
-}
-
-.court::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(64% * var(--play-frac));
-  height: 2px;
-  background: rgba(154, 168, 186, 0.4);
+  inset: 0 0 auto;
+  height: 12px;
+  background:
+    repeating-linear-gradient(90deg, var(--court-line) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(180deg, var(--court-line) 0 1px, transparent 1px 5px),
+    #ffffff;
+  border-block: 2px solid var(--text);
 }
 
 .player {
-  --tok-w: 15cqw;
-  --tok-h: calc(15cqw * var(--play));
+  --tok: max(44px, 15cqw);
+  /* Room for the selection ring inside the sidelines. */
+  --edge: calc(var(--tok) / 2 + 3px);
   position: absolute;
-  left: clamp(calc(var(--tok-w) / 2), calc(var(--x) * 1%), calc(100% - var(--tok-w) / 2));
-  top: clamp(calc(var(--tok-h) / 2), calc(var(--y) * var(--play) * 1cqw), calc(100% - var(--tok-h) / 2));
+  left: clamp(var(--edge), calc(var(--x) * 1%), calc(100% - var(--edge)));
+  top: calc(var(--y) * 1cqw);
   z-index: 1;
   transform: translate(-50%, -50%);
-  width: var(--tok-w);
-  height: var(--tok-h);
+  width: var(--tok);
+  min-width: 0;
+  height: var(--tok);
   border-radius: clamp(8px, 2cqw, 16px);
   background: var(--back-surface);
   border: 2px solid var(--phase-ink);
   color: var(--text);
-  padding: clamp(2px, 0.8cqw, 8px) clamp(2px, 1cqw, 10px);
+  padding: 1px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  align-items: flex-start;
-  gap: clamp(1px, 0.4cqw, 4px);
-  overflow: hidden;
-  font-size: clamp(10px, 2cqw, 14px);
-  line-height: 1.2;
-  text-align: left;
+  align-items: center;
+  gap: 1px;
+  font-size: clamp(12px, 2.1cqw, 14px);
+  line-height: 1.1;
+  text-align: center;
   box-shadow: 0 8px 18px rgba(24, 32, 43, 0.18);
   cursor: pointer;
   transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.2s ease;
@@ -323,6 +334,9 @@ p {
 
 .player > span {
   max-width: 100%;
+}
+
+.player .name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -333,23 +347,34 @@ p {
   border-color: var(--text);
 }
 
+.player:focus-visible {
+  outline: 3px dashed var(--text);
+  outline-offset: 1px;
+}
+
 .player .role {
   display: inline-block;
-  padding: 1px clamp(4px, 1cqw, 8px);
+  padding: 0 clamp(3px, 1cqw, 8px);
   border-radius: 999px;
   background: var(--phase-tint);
   color: var(--text);
-  font-size: 0.95em;
-  font-weight: 700;
+  font-size: 1.15em;
+  font-weight: 800;
 }
 
 .player .name {
   font-weight: 700;
 }
 
+.player .where {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 3px;
+}
+
 .player .pos-label {
-  color: var(--muted);
-  font-size: 0.9em;
+  font-weight: 800;
 }
 
 .player.back-row {
@@ -367,12 +392,14 @@ p {
   color: var(--front-text);
 }
 
-.player.front-row .pos-label {
+.player.front-row .where {
   color: var(--front-text);
 }
 
 /* Libero token: a contrasting amber jersey, so the swap reads at a glance. */
 .player.libero {
+  height: auto;
+  min-height: var(--tok);
   background: var(--libero-surface);
   color: var(--libero-ink);
 }
@@ -382,58 +409,91 @@ p {
   color: var(--libero-surface);
 }
 
-.player.libero .pos-label {
+.player.libero .where {
   color: var(--libero-ink);
 }
 
 .swap-badge {
-  display: inline-block;
-  padding: 1px clamp(4px, 1cqw, 8px);
-  border-radius: 10px;
-  border: 1px solid var(--libero-ink);
-  color: var(--libero-ink);
   font-weight: 800;
-  font-size: 0.9em;
+  white-space: nowrap;
 }
 
+/* Chosen: a heavy ring and a check mark, so it does not rest on colour. */
 .player.selected {
   border-color: var(--text);
   outline: 3px solid var(--text);
-  outline-offset: 2px;
+  outline-offset: 0;
   box-shadow: 0 10px 22px rgba(24, 32, 43, 0.3);
 }
 
+.player.selected .pos-label::before {
+  content: "\2713\00a0";
+}
+
+.player.selected:focus-visible {
+  outline-style: dashed;
+  box-shadow: inset 0 0 0 2px var(--text), 0 10px 22px rgba(24, 32, 43, 0.3);
+}
+
 /*
- * The server's card grows to fit the badge; the service-zone strip gives it room.
- * The server stands alone at the back right, so a wider card overlaps no one.
+ * The server is drawn behind the end line, in the middle of the strip, whatever
+ * the stored spot. The card grows to fit the badge.
  */
 .player.serving {
+  top: calc((1 + var(--strip) / 2) * 100cqw);
   width: auto;
-  min-width: var(--tok-w);
-  max-width: 24cqw;
+  min-width: var(--tok);
+  max-width: 26cqw;
   height: auto;
-  min-height: var(--tok-h);
+  min-height: 44px;
 }
 
 .server-badge {
-  display: inline-block;
-  padding: 1px clamp(4px, 1cqw, 8px);
-  border-radius: 10px;
-  background: var(--phase-tint);
-  color: var(--text);
   font-weight: 800;
-  font-size: 0.9em;
 }
 
+/* Small courts show the role code and position; the chosen player's name is below the court. */
 @container (max-width: 520px) {
   .player {
-    padding: 2px 1px;
     border-width: 1.5px;
   }
 
   .player .name {
-    letter-spacing: -0.03em;
+    display: none;
   }
+
+  .player .where {
+    flex-direction: column;
+    align-items: center;
+  }
+}
+
+.selection-note {
+  margin-top: 8px;
+  font-size: 14px;
+}
+
+.study-bar {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 2px dashed var(--accent-ink);
+  border-radius: 12px;
+}
+
+.study-bar.is-hidden,
+#study-start.is-hidden {
+  display: none;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .stack {
@@ -456,6 +516,11 @@ p {
 
 select, button {
   font-family: inherit;
+}
+
+select, button {
+  min-height: 44px;
+  min-width: 44px;
 }
 
 select {
@@ -501,8 +566,8 @@ button:active {
 }
 
 .ghost.tiny {
-  padding: 6px 10px;
-  font-size: 12px;
+  padding: 6px 12px;
+  font-size: 13px;
 }
 
 .rally-buttons {
@@ -548,7 +613,8 @@ button:active {
   color: #ffffff;
 }
 
-.label-short {
+.label-short,
+.bar-score {
   display: none;
 }
 
@@ -790,25 +856,44 @@ button:disabled {
 @media (max-width: 640px) {
   body {
     /* Room for the fixed rally bar at the bottom. */
-    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(120px + env(safe-area-inset-bottom, 0px));
   }
 
   /* The set-won prompt makes the bar taller. */
   body:has(.rally-buttons.set-over) {
-    padding-bottom: calc(128px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(148px + env(safe-area-inset-bottom, 0px));
   }
 
   .shell {
-    padding: 16px;
-  }
-
-  .court-card {
     padding: 12px;
   }
 
-  .court {
-    --play: 1.2;
-    --strip: 0.1;
+  .hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 8px;
+    margin-bottom: 10px;
+  }
+
+  .tagline,
+  .court-help {
+    display: none;
+  }
+
+  .court-card {
+    padding: 8px;
+  }
+
+  .court-header {
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .court-meta {
+    margin-bottom: 4px;
   }
 
   /* Phone: rally buttons become a fixed thumb bar so they never need scrolling. */
@@ -819,7 +904,7 @@ button:disabled {
     bottom: 0;
     z-index: 30;
     margin: 0;
-    padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+    padding: 6px 12px calc(8px + env(safe-area-inset-bottom, 0px));
     grid-template-columns: 1fr 1fr auto;
     background: var(--panel);
     border-top: 1px solid var(--border);
@@ -829,6 +914,18 @@ button:disabled {
   .rally-buttons button {
     min-height: 60px;
     font-size: 17px;
+  }
+
+  .bar-score {
+    display: block;
+    grid-column: 1 / -1;
+    text-align: center;
+    font-size: 18px;
+    font-weight: 800;
+  }
+
+  .bar-score span + span {
+    margin-left: 14px;
   }
 
   .rally-buttons .undo {
@@ -848,6 +945,90 @@ button:disabled {
   .rally-buttons .next-set {
     min-height: 44px;
     font-size: 15px;
+  }
+
+  .label-long {
+    display: none;
+  }
+
+  .label-short {
+    display: inline;
+  }
+}
+
+/* The narrowest phones give the margins to the court, so 44px cards still fit apart. */
+@media (max-width: 360px) {
+  .shell {
+    padding: 6px;
+  }
+
+  .court-card {
+    padding: 4px;
+  }
+}
+
+/*
+ * A phone on its side has width to spare and no height: the score and rally
+ * buttons stand in a column at the right, and the court is sized to the screen.
+ */
+@media (orientation: landscape) and (max-height: 500px) and (min-width: 560px) {
+  body,
+  body:has(.rally-buttons.set-over) {
+    padding-bottom: 0;
+    padding-right: calc(150px + env(safe-area-inset-right, 0px));
+  }
+
+  .shell {
+    padding: 12px;
+  }
+
+  .court {
+    max-width: clamp(300px, calc((100dvh - 24px) / 1.22), 100%);
+  }
+
+  .rally-buttons {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    left: auto;
+    width: calc(150px + env(safe-area-inset-right, 0px));
+    z-index: 30;
+    margin: 0;
+    padding: 8px calc(8px + env(safe-area-inset-right, 0px)) 8px 8px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+  }
+
+  .rally-buttons button {
+    min-height: 60px;
+    font-size: 17px;
+  }
+
+  .rally-buttons .next-set {
+    padding-inline: 4px;
+    font-size: 15px;
+  }
+
+  .set-end {
+    padding: 8px 6px;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .bar-score {
+    display: block;
+    text-align: center;
+    font-size: 16px;
+    font-weight: 800;
+  }
+
+  .bar-score span {
+    display: block;
   }
 
   .label-long {
@@ -880,4 +1061,22 @@ button:disabled {
 
 .resume-banner.is-hidden {
   display: none;
+}
+
+/* Wherever the rally bar is on screen it carries the set and score; the header keeps Reset. */
+@media (max-width: 640px), (orientation: landscape) and (max-height: 500px) and (min-width: 560px) {
+  .scoreboard {
+    margin-left: auto;
+    justify-content: flex-end;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .set-label,
+  .score-pair,
+  .divider {
+    display: none;
+  }
 }
