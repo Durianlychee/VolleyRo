@@ -46,6 +46,8 @@ class El {
 
   getAttribute(name) { return this.attributes[name] ?? null; }
 
+  focus() {}
+
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
 
   fire(type) { (this.listeners[type] || []).forEach((fn) => fn({ target: this })); }
@@ -102,8 +104,8 @@ function loadApp({ confirmAnswer = true, wakeLock, session, storage, navigator }
     getElementById: (id) => {
       if (!els[id]) {
         els[id] = new El(SELECTS.has(id) ? 'select' : 'div');
-        // Matches index.html, where the banner starts hidden.
-        if (id === 'resume-banner') els[id].classes.add('is-hidden');
+        // Matches index.html, where the banner and the study bar start hidden.
+        if (id === 'resume-banner' || id === 'study-bar') els[id].classes.add('is-hidden');
       }
       return els[id];
     },
@@ -137,6 +139,8 @@ function loadApp({ confirmAnswer = true, wakeLock, session, storage, navigator }
       swap: part(b.html, 'swap-badge'),
       selected: b.className.split(' ').includes('selected'),
       front: b.className.split(' ').includes('front-row'),
+      label: b.getAttribute('aria-label'),
+      pressed: b.getAttribute('aria-pressed'),
       x: Number(b.style.getPropertyValue('--x') || parseFloat(b.style.left)),
       y: Number(b.style.getPropertyValue('--y') || parseFloat(b.style.top))
     };
@@ -157,6 +161,14 @@ function loadApp({ confirmAnswer = true, wakeLock, session, storage, navigator }
     el: (id) => document.getElementById(id),
     click: (id) => document.getElementById(id).click(),
     tapPlayer: (name) => card(name).click(),
+    // Changes the match's rotation the way a user does: preview the next one, then use it.
+    rotateMatch() {
+      this.click('study-start');
+      this.click('rotate-lineup');
+      this.click('study-use');
+    },
+    studying: () => !document.getElementById('study-bar').classList.contains('is-hidden'),
+    announced: () => document.getElementById('announce').textContent,
     chooseBench: (name) => {
       // Options read "<role> <label>"; match the label exactly so "Outside 1" never picks "Outside 3".
       const opt = benchSelect.children.find((o) => o.textContent.slice(o.textContent.indexOf(' ') + 1) === name);
@@ -184,7 +196,8 @@ function loadApp({ confirmAnswer = true, wakeLock, session, storage, navigator }
     liberoOn: () => Boolean(document.getElementById('libero-toggle').checked),
     liberoNote: () => (els['libero-note'].classList.contains('is-hidden') ? '' : els['libero-note'].textContent),
     subTarget: () => select.children[select.selectedIndex].textContent,
-    options: () => select.children.map((o) => o.textContent),
+    // The players offered; the "Choose a player" placeholder has no value.
+    options: () => select.children.filter((o) => o.value).map((o) => o.textContent),
     bench: () => benchSelect.children.map((o) => o.textContent),
     log: () => els['rally-log'].children.map((li) => strip(li.html).replace(/\s+/g, ' ')),
     setLabel: () => els['set-label'].textContent,

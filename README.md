@@ -22,15 +22,17 @@ Match tracking (score, sets, log) is an extra that keeps the lesson tied to a re
 
 ## Features
 
-- **Court map** for each of the six 5-1 rotations, in serve and in receive, with a label such as "Rot 2 · Setter in 6" that names the rotation by play order and by where the setter stands.
+- **Court map** for each of the six 5-1 rotations, in serve and in receive, on a square half court with the net, the 3 m attack line and the end line. The server stands behind the end line. A label such as "Rot 2 · Setter in 6" names the rotation by play order and by where the setter stands.
+- **Study mode** previews every rotation, in serve and receive, without touching the match. "Use in match" sets the match to the rotation on screen, and Undo takes it back.
 - **Conventional serve-receive**: the two outside hitters and the back-row middle pass, while the setter and the opposite stay out of the passing line. Every formation is legal under the FIVB overlap rule.
-- **Role-name tokens** (Setter, Outside 1, Middle 1, Opposite, and so on) instead of real names, with front-row players filled and back-row players outlined.
+- **Role-name tokens** (Setter, Outside 1, Middle 1, Opposite, and so on) instead of real names, with front-row players filled and back-row players outlined, and each marked "front" or "back". On a small court the token shows the role code and position, and the chosen player's name appears below the court.
 - **Optional libero**: an off-by-default "With libero" switch. When on, an amber Libero token replaces the back-row middle, and under FIVB the libero never serves.
 - **Substitutions** between on-court slots and bench players.
-- **Rally tracker** with win/loss buttons, auto-rotation on a side-out, a collapsible log and **Undo** for the last rally.
+- **Rally tracker** with win/loss buttons, auto-rotation on a side-out, a collapsible log and **Undo** for the last rally. On a phone the score and rally buttons stay on screen, in portrait and landscape.
 - **FIVB set end**: a set is won at 25 points with a two-point lead (15 in the fifth set), then a prompt starts the next set.
 - **Saves your match** in the browser and resumes it when you come back.
 - **Works offline and installs to the home screen** (service worker and web app manifest).
+- **Keyboard and screen reader support**: focus stays on the chosen player, and score and rotation changes are announced.
 - **Keep screen awake** switch (Screen Wake Lock API) so a phone does not dim mid-lesson.
 
 ## Run locally

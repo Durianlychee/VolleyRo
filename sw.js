@@ -2,7 +2,7 @@
 // Caches the app shell so VolleyRo opens without signal after the first visit.
 // Bump CACHE_VERSION when the shell files change; activate removes older caches.
 const CACHE_PREFIX = 'volleyro-';
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
 // Relative URLs resolve against this file, so it works under /VolleyRo/.
@@ -19,7 +19,10 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  // 'reload' skips the browser's HTTP cache, which can still hold the previous release's
+  // files; a new page running an old script would break.
+  const fresh = SHELL.map((url) => new Request(url, { cache: 'reload' }));
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(fresh)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
