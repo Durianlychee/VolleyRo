@@ -1039,7 +1039,7 @@ test('STUDY: "Use in match" takes the previewed rotation and phase, and Undo tak
   assert.equal(loadApp({ storage }).courtLabel(), 'Rot 4 · Setter in 4');
   app.click('undo-rally');
   assert.deepEqual(state(app), before);
-  assert.match(app.status(), /^Undid the rotation change: 1-1/);
+  assert.match(app.status(), /^Undid the study mode change: 1-1/);
 });
 
 test('STUDY: a rally logged while previewing counts for the match, not the preview', () => {

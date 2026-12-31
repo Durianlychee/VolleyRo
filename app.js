@@ -1043,7 +1043,7 @@
       setStatus(`Back to the end of Set ${setNumber}: ${scores.us}-${scores.opp}.`, 'info');
       return;
     }
-    const what = undidRally ? 'Undid last rally' : 'Undid the rotation change';
+    const what = undidRally ? 'Undid last rally' : 'Undid the study mode change';
     setStatus(`${what}: ${scores.us}-${scores.opp}, ${rotationLabel('Rotation')}, ${phase}.`, 'info');
   }
 
